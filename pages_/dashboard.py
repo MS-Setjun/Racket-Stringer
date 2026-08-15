@@ -6,14 +6,35 @@ import pandas as pd
 import streamlit as st
 
 from pages_.common import (
+    STATUS_CANCELLED,
     STATUS_COMPLETED_PAID,
     STATUS_COMPLETED_UNPAID,
     STATUS_IN_PROGRESS,
-    JOB_STATUSES,
     esc,
-    safe_index,
     save_jobs,
 )
+
+
+def _set_status(
+    jobs_df: pd.DataFrame,
+    job_id: int,
+    status: str,
+    string_choice: str,
+    tension: int,
+) -> pd.DataFrame:
+    """Update string, tension, and status for a job, and stamp completed_at."""
+    jobs_df.loc[
+        jobs_df["job_id"] == job_id,
+        ["string_type", "tension_lbs", "status"],
+    ] = [string_choice, tension, status]
+
+    if status.startswith("Completed"):
+        jobs_df.loc[jobs_df["job_id"] == job_id, "completed_at"] = (
+            datetime.now().isoformat()
+        )
+
+    save_jobs(jobs_df)
+    return jobs_df
 
 
 def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFrame:
@@ -28,54 +49,83 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
         in_progress = jobs_df[jobs_df["status"] == STATUS_IN_PROGRESS]
 
         for _, row in in_progress.iterrows():
-            with st.expander(f"Job #{row['job_id']} – {esc(row['customer_name'])}"):
+            job_id = int(row["job_id"])
+
+            with st.expander(f"Job #{job_id} – {esc(row['customer_name'])}"):
                 string_choice = st.selectbox(
                     "String",
                     string_options,
-                    index=safe_index(string_options, row["string_type"]),
-                    key=f"string_{row['job_id']}",
+                    index=max(0, string_options.index(row["string_type"]))
+                    if row["string_type"] in string_options else 0,
+                    key=f"string_{job_id}",
                 )
 
                 tension = st.slider(
-                    "Tension (lbs)",
-                    18,
-                    34,
-                    int(row["tension_lbs"]),
-                    1,
-                    key=f"tension_{row['job_id']}",
+                    "Tension (lbs)", 18, 34, int(row["tension_lbs"]), 1,
+                    key=f"tension_{job_id}",
                 )
 
-                status = st.selectbox(
-                    "Status",
-                    JOB_STATUSES,
-                    index=safe_index(JOB_STATUSES, row["status"]),
-                    key=f"status_{row['job_id']}",
-                )
+                st.caption("Update status")
+                b1, b2, b3 = st.columns(3)
 
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    if st.button("Save", key=f"save_{row['job_id']}"):
-                        jobs_df.loc[
-                            jobs_df["job_id"] == row["job_id"],
-                            ["string_type", "tension_lbs", "status"],
-                        ] = [string_choice, tension, status]
-
-                        if status.startswith("Completed"):
-                            jobs_df.loc[
-                                jobs_df["job_id"] == row["job_id"], "completed_at"
-                            ] = datetime.now().isoformat()
-
-                        save_jobs(jobs_df)
-                        st.success("Updated.")
+                with b1:
+                    if st.button(
+                        "✅ Complete",
+                        key=f"complete_{job_id}",
+                        use_container_width=True,
+                    ):
+                        jobs_df = _set_status(
+                            jobs_df, job_id, STATUS_COMPLETED_UNPAID,
+                            string_choice, tension,
+                        )
                         st.rerun()
 
-                with col2:
-                    if st.button("Delete Job", key=f"delete_{row['job_id']}"):
-                        jobs_df = jobs_df[jobs_df["job_id"] != row["job_id"]]
-                        save_jobs(jobs_df)
-                        st.warning(f"Job #{row['job_id']} deleted.")
+                with b2:
+                    if st.button(
+                        "💰 Mark Paid",
+                        key=f"paid_inprog_{job_id}",
+                        use_container_width=True,
+                    ):
+                        jobs_df = _set_status(
+                            jobs_df, job_id, STATUS_COMPLETED_PAID,
+                            string_choice, tension,
+                        )
                         st.rerun()
+
+                with b3:
+                    # Cancel requires a confirmation step to avoid accidents.
+                    cancel_key = f"cancel_confirm_{job_id}"
+                    if st.session_state.get(cancel_key):
+                        st.warning("Are you sure?")
+                        yes, no = st.columns(2)
+                        with yes:
+                            if st.button(
+                                "Yes, cancel",
+                                key=f"cancel_yes_{job_id}",
+                                use_container_width=True,
+                            ):
+                                jobs_df = _set_status(
+                                    jobs_df, job_id, STATUS_CANCELLED,
+                                    string_choice, tension,
+                                )
+                                st.session_state.pop(cancel_key, None)
+                                st.rerun()
+                        with no:
+                            if st.button(
+                                "No, keep",
+                                key=f"cancel_no_{job_id}",
+                                use_container_width=True,
+                            ):
+                                st.session_state.pop(cancel_key, None)
+                                st.rerun()
+                    else:
+                        if st.button(
+                            "🚫 Cancel",
+                            key=f"cancel_{job_id}",
+                            use_container_width=True,
+                        ):
+                            st.session_state[cancel_key] = True
+                            st.rerun()
 
     # ---------------- Completed – Unpaid ----------------
     with col_b:
@@ -83,9 +133,12 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
         unpaid = jobs_df[jobs_df["status"] == STATUS_COMPLETED_UNPAID]
 
         for _, row in unpaid.iterrows():
+            job_id = int(row["job_id"])
 
-            # subtle divider
-            st.markdown("<hr style='margin:6px 0; opacity:0.25;'>", unsafe_allow_html=True)
+            st.markdown(
+                "<hr style='margin:6px 0; opacity:0.25;'>",
+                unsafe_allow_html=True,
+            )
 
             left, right = st.columns([4, 1])
 
@@ -93,7 +146,7 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                 st.markdown(
                     f"""
                     <div style="line-height:1.4;">
-                        <strong>🏸 Job #{row['job_id']} – {esc(row['customer_name'])}</strong><br>
+                        <strong>🏸 Job #{job_id} – {esc(row['customer_name'])}</strong><br>
                         {esc(row['string_type'])} @ {row['tension_lbs']} lbs
                     </div>
                     """,
@@ -101,12 +154,11 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                 )
 
             with right:
-                if st.button("💰 Mark Paid", key=f"paid_{row['job_id']}"):
+                if st.button("💰 Mark Paid", key=f"paid_{job_id}"):
                     jobs_df.loc[
-                        jobs_df["job_id"] == row["job_id"], "status"
+                        jobs_df["job_id"] == job_id, "status"
                     ] = STATUS_COMPLETED_PAID
                     save_jobs(jobs_df)
-                    st.success("✔️ Marked paid.")
                     st.rerun()
 
     return jobs_df

@@ -29,12 +29,21 @@ def page_new_job(
     mode = st.radio("Customer", ["Existing", "New"], horizontal=True)
 
     latest_job = None
+    customer_name = ""
 
     if mode == "Existing" and not customers_df.empty:
-        customer_name = st.selectbox(
-            "Select customer", customers_df["customer_name"].tolist()
+        # Prepend a blank placeholder so the selectbox starts empty,
+        # preventing the first alphabetical customer from being silently
+        # pre-selected when nothing has been chosen yet.
+        options = [""] + customers_df["customer_name"].tolist()
+        selected = st.selectbox(
+            "Select customer",
+            options,
+            format_func=lambda x: "— select a customer —" if x == "" else x,
         )
-        latest_job = get_latest_job_for_customer(jobs_df, customer_name)
+        customer_name = selected or ""
+        if customer_name:
+            latest_job = get_latest_job_for_customer(jobs_df, customer_name)
     else:
         customer_name = st.text_input("Customer name")
 
@@ -65,7 +74,7 @@ def page_new_job(
 
     if submitted:
         if not customer_name.strip():
-            st.error("Customer name required.")
+            st.error("Please select or enter a customer name.")
             return jobs_df, customers_df
 
         if customer_name not in customers_df["customer_name"].values:
@@ -88,6 +97,6 @@ def page_new_job(
         jobs_df = pd.concat([jobs_df, pd.DataFrame([new_row])], ignore_index=True)
         save_jobs(jobs_df)
 
-        st.success(f"Job #{job_id} created.")
+        st.success(f"Job #{job_id} created for {customer_name}.")
 
     return jobs_df, customers_df
