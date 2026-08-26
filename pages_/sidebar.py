@@ -13,7 +13,7 @@ def sidebar_navigation() -> str:
         st.sidebar.image(image=LOGO_PATH)
     st.sidebar.title("Navigation")
     return st.sidebar.radio(
-        "",
+        "Navigation",
         (
             "🏠 Dashboard",
             "➕ New Job",
@@ -22,6 +22,7 @@ def sidebar_navigation() -> str:
             "📊 Analytics Dashboard",
             "📥 Import / Backup",
         ),
+        label_visibility="hidden",
     )
 
 
