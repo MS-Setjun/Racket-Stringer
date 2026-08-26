@@ -93,38 +93,38 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                         st.rerun()
 
                 with b3:
-                    # Cancel requires a confirmation step to avoid accidents.
-                    cancel_key = f"cancel_confirm_{job_id}"
-                    if st.session_state.get(cancel_key):
-                        st.warning("Are you sure?")
-                        yes, no = st.columns(2)
-                        with yes:
-                            if st.button(
-                                "Yes, cancel",
-                                key=f"cancel_yes_{job_id}",
-                                use_container_width=True,
-                            ):
-                                jobs_df = _set_status(
-                                    jobs_df, job_id, STATUS_CANCELLED,
-                                    string_choice, tension,
-                                )
-                                st.session_state.pop(cancel_key, None)
-                                st.rerun()
-                        with no:
-                            if st.button(
-                                "No, keep",
-                                key=f"cancel_no_{job_id}",
-                                use_container_width=True,
-                            ):
-                                st.session_state.pop(cancel_key, None)
-                                st.rerun()
-                    else:
+                    if st.button(
+                        "🚫 Cancel",
+                        key=f"cancel_{job_id}",
+                        use_container_width=True,
+                    ):
+                        st.session_state[f"cancel_confirm_{job_id}"] = True
+                        st.rerun()
+
+                # Confirmation rendered outside the columns block to avoid
+                # Streamlit's one-level nesting limit.
+                if st.session_state.get(f"cancel_confirm_{job_id}"):
+                    st.warning("Cancel this job — are you sure?")
+                    yes, no = st.columns(2)
+                    with yes:
                         if st.button(
-                            "🚫 Cancel",
-                            key=f"cancel_{job_id}",
+                            "Yes, cancel it",
+                            key=f"cancel_yes_{job_id}",
                             use_container_width=True,
                         ):
-                            st.session_state[cancel_key] = True
+                            jobs_df = _set_status(
+                                jobs_df, job_id, STATUS_CANCELLED,
+                                string_choice, tension,
+                            )
+                            st.session_state.pop(f"cancel_confirm_{job_id}", None)
+                            st.rerun()
+                    with no:
+                        if st.button(
+                            "No, keep it",
+                            key=f"cancel_no_{job_id}",
+                            use_container_width=True,
+                        ):
+                            st.session_state.pop(f"cancel_confirm_{job_id}", None)
                             st.rerun()
 
     # ---------------- Completed – Unpaid ----------------
