@@ -6,13 +6,21 @@ from pathlib import Path
 
 import pandas as pd
 
-APP_DIR = Path(__file__).resolve().parent.parent
-DB_PATH = str(APP_DIR / "stringing.db")
+CODE_DIR = Path(__file__).resolve().parent.parent
+
+# Where data files (stringing.db, and legacy CSVs for migration) live.
+# In Docker this is set to a mounted volume (e.g. /app/data) so data
+# survives container rebuilds/upgrades; locally it defaults to the
+# project root, same as before.
+DATA_DIR = Path(os.environ.get("APP_DATA_DIR", str(CODE_DIR)))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+DB_PATH = str(DATA_DIR / "stringing.db")
 
 # Legacy CSV locations — only used for one-time migration into SQLite.
-_LEGACY_JOBS_CSV = str(APP_DIR / "jobs.csv")
-_LEGACY_CUSTOMERS_CSV = str(APP_DIR / "customers.csv")
-_LEGACY_STRINGS_CSV = str(APP_DIR / "strings.csv")
+_LEGACY_JOBS_CSV = str(DATA_DIR / "jobs.csv")
+_LEGACY_CUSTOMERS_CSV = str(DATA_DIR / "customers.csv")
+_LEGACY_STRINGS_CSV = str(DATA_DIR / "strings.csv")
 
 DEFAULT_STRING = "Yonex BG80"
 
@@ -28,6 +36,15 @@ JOBS_COLUMNS = [
 
 
 def get_connection() -> sqlite3.Connection:
+    # Fail early with a human-readable message if the data directory isn't
+    # writable — far clearer than the raw sqlite3.OperationalError that would
+    # otherwise appear, which typically means a volume ownership mismatch.
+    if not os.access(str(DATA_DIR), os.W_OK):
+        raise PermissionError(
+            f"Data directory '{DATA_DIR}' is not writable by the current user "
+            f"(uid={os.getuid()}). "
+            "Fix with: sudo chown -R <uid>:<gid> <host-mount-path>"
+        )
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
