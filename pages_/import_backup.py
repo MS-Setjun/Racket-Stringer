@@ -144,7 +144,7 @@ def page_import_old_jobs(
         st.warning("Nothing to back up — no jobs in the database yet.")
 
     if st.button("Download Backup ZIP", disabled=db_is_empty):
-        backup_path = "backup.zip"
+        backup_path = os.path.join(os.path.dirname(DB_PATH), "backup.zip")
         with zipfile.ZipFile(backup_path, "w") as z:
             if os.path.exists(DB_PATH):
                 z.write(DB_PATH, arcname=os.path.basename(DB_PATH))
