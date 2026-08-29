@@ -139,7 +139,11 @@ def page_import_old_jobs(
     st.subheader("Backup / Restore")
 
     # ---------------- BACKUP ----------------
-    if st.button("Download Backup ZIP"):
+    db_is_empty = jobs_df.empty
+    if db_is_empty:
+        st.warning("Nothing to back up — no jobs in the database yet.")
+
+    if st.button("Download Backup ZIP", disabled=db_is_empty):
         backup_path = "backup.zip"
         with zipfile.ZipFile(backup_path, "w") as z:
             if os.path.exists(DB_PATH):

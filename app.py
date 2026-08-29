@@ -45,36 +45,35 @@ def main() -> None:
     customers_df = load_or_init_customers()
     strings_df = load_or_init_strings()
 
-    page = sidebar_navigation()
+    page = sidebar_navigation(jobs_df)
     strings_df = sidebar_string_catalogue(strings_df, jobs_df)
 
-    match page:
-        case "🏠 Dashboard":
-            jobs_df = page_dashboard(jobs_df, strings_df)
+    if page.startswith("🏠"):
+        jobs_df = page_dashboard(jobs_df, strings_df)
 
-        case "➕ New Job":
-            jobs_df, customers_df = page_new_job(
-                jobs_df, customers_df, strings_df
-            )
+    elif page.startswith("➕"):
+        jobs_df, customers_df = page_new_job(
+            jobs_df, customers_df, strings_df
+        )
 
-        case "📦 Finished & Paid Jobs":
-            jobs_df = page_finished_paid(jobs_df)
+    elif page.startswith("📦"):
+        jobs_df = page_finished_paid(jobs_df)
 
-        case "👤 Customers":
-            customers_df, jobs_df = page_customers(
-                customers_df, jobs_df
-            )
+    elif page.startswith("👤"):
+        customers_df, jobs_df = page_customers(
+            customers_df, jobs_df
+        )
 
-        case "📥 Import / Backup":
-            jobs_df, customers_df, strings_df = page_import_old_jobs(
-                jobs_df, customers_df, strings_df
-            )
+    elif page.startswith("📥"):
+        jobs_df, customers_df, strings_df = page_import_old_jobs(
+            jobs_df, customers_df, strings_df
+        )
 
-        case "📊 Analytics Dashboard":
-            page_analytics(jobs_df)
+    elif page.startswith("📊"):
+        page_analytics(jobs_df)
 
-        case _:
-            st.error("Unknown page selected.")
+    else:
+        st.error("Unknown page selected.")
 
     save_jobs(jobs_df)
     save_customers(customers_df)

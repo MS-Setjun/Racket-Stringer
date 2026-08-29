@@ -5,24 +5,35 @@ import os
 import pandas as pd
 import streamlit as st
 
-from pages_.common import LOGO_PATH, save_strings
+from pages_.common import (
+    LOGO_PATH,
+    STATUS_COMPLETED_UNPAID,
+    STATUS_IN_PROGRESS,
+    save_strings,
+)
 
 
-def sidebar_navigation() -> str:
+def sidebar_navigation(jobs_df: pd.DataFrame) -> str:
     if os.path.exists(LOGO_PATH):
-        st.sidebar.image(image=LOGO_PATH)
+        st.sidebar.image(image=LOGO_PATH, use_container_width=True)
     st.sidebar.title("Navigation")
+
+    in_progress_count = int((jobs_df["status"] == STATUS_IN_PROGRESS).sum())
+    unpaid_count = int((jobs_df["status"] == STATUS_COMPLETED_UNPAID).sum())
+
+    def badge(n: int) -> str:
+        return f" ({n})" if n > 0 else ""
+
     return st.sidebar.radio(
-        "Navigation",
+        "",
         (
-            "🏠 Dashboard",
+            f"🏠 Dashboard{badge(in_progress_count + unpaid_count)}",
             "➕ New Job",
             "📦 Finished & Paid Jobs",
             "👤 Customers",
             "📊 Analytics Dashboard",
             "📥 Import / Backup",
         ),
-        label_visibility="hidden",
     )
 
 
@@ -33,7 +44,6 @@ def sidebar_string_catalogue(
 
         st.write("Manage available string types.")
 
-        # Add new string
         with st.form("add_string_form", clear_on_submit=True):
             new_string = st.text_input("New string type")
             if st.form_submit_button("Add") and new_string.strip():
@@ -44,7 +54,6 @@ def sidebar_string_catalogue(
                 else:
                     st.warning("Already exists.")
 
-        # Delete strings
         delete_choice = st.multiselect(
             "Delete strings",
             strings_df["string_type"].tolist()
