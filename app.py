@@ -26,7 +26,12 @@ def main() -> None:
     """Entry point for the Streamlit app."""
 
     page_icon = FAVICON_PATH if os.path.exists(FAVICON_PATH) else "🏸"
-    st.set_page_config(page_title="Racket Stringing", layout="wide", page_icon=page_icon)
+    st.set_page_config(page_title="Racket Stringing",
+                       layout="wide",
+                       page_icon=page_icon,
+                       initial_sidebar_state="locked",
+                       )
+
 
     st.markdown(
         """

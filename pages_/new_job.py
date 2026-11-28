@@ -18,6 +18,12 @@ from pages_.common import (
     save_jobs,
 )
 
+# Session state keys
+FORM_VERSION_KEY = "new_job_form_version"
+SUCCESS_KEY = "new_job_success"
+
+MAX_RACKETS = 20
+
 
 def page_new_job(
     jobs_df: pd.DataFrame,
@@ -26,7 +32,21 @@ def page_new_job(
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     st.title("New Job")
 
-    mode = st.radio("Customer", ["Existing", "New"], horizontal=True)
+    # Show the confirmation saved by the previous submission (once only).
+    success_message = st.session_state.pop(SUCCESS_KEY, None)
+    if success_message:
+        st.success(success_message)
+
+    # Every widget key includes this number. Increasing it gives Streamlit
+    # a fresh set of widgets, which resets the whole page.
+    version = st.session_state.setdefault(FORM_VERSION_KEY, 0)
+
+    mode = st.radio(
+        "Customer",
+        ["Existing", "New"],
+        horizontal=True,
+        key=f"mode_{version}",
+    )
 
     latest_job = None
     customer_name = ""
@@ -37,15 +57,18 @@ def page_new_job(
         # pre-selected when nothing has been chosen yet.
         options = [""] + customers_df["customer_name"].tolist()
         selected = st.selectbox(
-            "Select customer",
+            "",
             options,
             format_func=lambda x: "— select a customer —" if x == "" else x,
+            key=f"customer_select_{version}",
         )
         customer_name = selected or ""
         if customer_name:
             latest_job = get_latest_job_for_customer(jobs_df, customer_name)
     else:
-        customer_name = st.text_input("Customer name")
+        customer_name = st.text_input(
+            "Customer name", key=f"customer_input_{version}"
+        ).strip()
 
     string_options = strings_df["string_type"].tolist()
 
@@ -58,14 +81,36 @@ def page_new_job(
         else DEFAULT_TENSION_LBS
     )
 
-    with st.form("new_job_form"):
+    # String and tension keys also change with the customer's history, so
+    # their previous specs are filled in when you select them.
+    defaults_for = customer_name if latest_job is not None else ""
+    spec_key = f"{version}_{defaults_for}"
+
+    with st.form(f"new_job_form_{version}"):
         string_type = st.selectbox(
             "String type",
             string_options,
             index=safe_index(string_options, default_string),
+            key=f"string_type_{spec_key}",
         )
 
-        tension = st.slider("Tension (lbs)", 18, 34, default_tension, 1)
+        tension = st.slider(
+            "Tension (lbs)",
+            18,
+            34,
+            default_tension,
+            1,
+            key=f"tension_{spec_key}",
+        )
+
+        quantity = st.number_input(
+            "Number of rackets",
+            min_value=1,
+            max_value=MAX_RACKETS,
+            value=1,
+            step=1,
+            key=f"quantity_{version}",
+        )
 
         with st.expander("Convert lbs to kg"):
             st.write(f"{tension} lbs ≈ {lbs_to_kg(tension)} kg")
@@ -73,7 +118,7 @@ def page_new_job(
         submitted = st.form_submit_button("Create Job")
 
     if submitted:
-        if not customer_name.strip():
+        if not customer_name:
             st.error("Please select or enter a customer name.")
             return jobs_df, customers_df
 
@@ -81,22 +126,32 @@ def page_new_job(
             customers_df.loc[len(customers_df)] = [customer_name]
             save_customers(customers_df)
 
-        job_id = get_next_job_id(jobs_df)
         now = datetime.now().isoformat()
+        job_ids = []
 
-        new_row = {
-            "job_id": job_id,
-            "customer_name": customer_name,
-            "string_type": string_type,
-            "tension_lbs": tension,
-            "status": STATUS_IN_PROGRESS,
-            "created_at": now,
-            "completed_at": "",
-        }
+        # One job per racket, so each can be tracked and completed separately.
+        for _ in range(int(quantity)):
+            job_id = get_next_job_id(jobs_df)
+            new_row = {
+                "job_id": job_id,
+                "customer_name": customer_name,
+                "string_type": string_type,
+                "tension_lbs": tension,
+                "status": STATUS_IN_PROGRESS,
+                "created_at": now,
+                "completed_at": "",
+            }
+            jobs_df = pd.concat([jobs_df, pd.DataFrame([new_row])], ignore_index=True)
+            job_ids.append(job_id)
 
-        jobs_df = pd.concat([jobs_df, pd.DataFrame([new_row])], ignore_index=True)
         save_jobs(jobs_df)
 
-        st.success(f"Job #{job_id} created for {customer_name}.")
+        id_list = ", ".join(f"#{job_id}" for job_id in job_ids)
+        label = "Job" if len(job_ids) == 1 else f"{len(job_ids)} jobs:"
+        st.session_state[SUCCESS_KEY] = f"{label} {id_list} created for {customer_name}."
+
+        # Reset the form and redraw this page.
+        st.session_state[FORM_VERSION_KEY] = version + 1
+        st.rerun()
 
     return jobs_df, customers_df

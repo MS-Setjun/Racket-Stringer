@@ -25,7 +25,7 @@ def sidebar_navigation(jobs_df: pd.DataFrame) -> str:
         return f" ({n})" if n > 0 else ""
 
     return st.sidebar.radio(
-        "",
+        "Navigation",
         (
             f"🏠 Dashboard{badge(in_progress_count + unpaid_count)}",
             "➕ New Job",
@@ -34,6 +34,7 @@ def sidebar_navigation(jobs_df: pd.DataFrame) -> str:
             "📊 Analytics Dashboard",
             "📥 Import / Backup",
         ),
+        label_visibility="hidden",
     )
 
 
