@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-from typing import Tuple
-
 import pandas as pd
 import streamlit as st
 
-from pages_.common import JOB_STATUSES, save_customers, save_jobs
+from pages_.common import rename_customer
+from pages_.ui import flash, paginate
 
 
 def page_customers(
     customers_df: pd.DataFrame, jobs_df: pd.DataFrame
-) -> Tuple[pd.DataFrame, pd.DataFrame]:
+) -> None:
     st.title("Customers")
 
     name_filter = st.text_input("Search")
@@ -18,12 +17,16 @@ def page_customers(
     filtered = customers_df.copy()
     if name_filter:
         filtered = filtered[
-            filtered["customer_name"].str.contains(name_filter, case=False)
+            filtered["customer_name"].str.contains(
+                name_filter, case=False, regex=False
+            )
         ]
 
     st.caption(f"{len(filtered)} customer(s)")
 
-    for _, row in filtered.iterrows():
+    page_rows = paginate(filtered, key=f"customer_page_{name_filter}")
+
+    for _, row in page_rows.iterrows():
         customer = row["customer_name"]
         customer_jobs = jobs_df[jobs_df["customer_name"] == customer]
         job_count = len(customer_jobs)
@@ -36,7 +39,7 @@ def page_customers(
             else:
                 history = customer_jobs.copy()
                 history["created_at_dt"] = pd.to_datetime(
-                    history["created_at"], errors="coerce"
+                    history["created_at"], format="ISO8601", errors="coerce"
                 )
                 history = history.sort_values("created_at_dt", ascending=False)
 
@@ -70,21 +73,8 @@ def page_customers(
 
                 if not new_name:
                     st.error("Name cannot be empty.")
-                elif (
-                    new_name != customer
-                    and new_name in customers_df["customer_name"].values
-                ):
+                elif not rename_customer(customer, new_name):
                     st.error(f"A customer named '{new_name}' already exists.")
                 else:
-                    customers_df.loc[
-                        customers_df["customer_name"] == customer, "customer_name"
-                    ] = new_name
-                    jobs_df.loc[
-                        jobs_df["customer_name"] == customer, "customer_name"
-                    ] = new_name
-                    save_customers(customers_df)
-                    save_jobs(jobs_df)
-                    st.success("Updated.")
+                    flash(f"Customer updated to '{new_name}'.")
                     st.rerun()
-
-    return customers_df, jobs_df

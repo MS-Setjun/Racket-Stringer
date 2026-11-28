@@ -24,7 +24,9 @@ def page_analytics(jobs_df: pd.DataFrame) -> None:
 
     st.subheader("Jobs Over Time")
     df_time = jobs_df.copy()
-    df_time["created_at_dt"] = pd.to_datetime(df_time["created_at"], errors="coerce")
+    df_time["created_at_dt"] = pd.to_datetime(
+        df_time["created_at"], format="ISO8601", errors="coerce"
+    )
     df_time = df_time.dropna(subset=["created_at_dt"])
     df_time = (
         df_time.groupby(df_time["created_at_dt"].dt.to_period("M"))

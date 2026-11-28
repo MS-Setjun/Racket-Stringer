@@ -3,31 +3,48 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from pages_.common import JOB_STATUSES, STATUS_IN_PROGRESS, esc, safe_index, save_jobs
+from pages_.common import (
+    JOB_STATUSES,
+    STATUS_IN_PROGRESS,
+    delete_job,
+    esc,
+    safe_index,
+    set_job_status,
+)
+from pages_.ui import flash, paginate
 
 
-def page_finished_paid(jobs_df: pd.DataFrame) -> pd.DataFrame:
+def page_finished_paid(jobs_df: pd.DataFrame) -> None:
     st.title("Finished & Paid Jobs")
 
     finished = jobs_df[jobs_df["status"] != STATUS_IN_PROGRESS].copy()
 
     if finished.empty:
         st.info("No finished jobs yet.")
-        return jobs_df
+        return
 
-    finished["created_at_dt"] = pd.to_datetime(finished["created_at"], errors="coerce")
-    finished["completed_at_dt"] = pd.to_datetime(finished["completed_at"], errors="coerce")
-    finished = finished.sort_values("created_at_dt", ascending=False, na_position="last")
+    for column in ("created_at", "completed_at"):
+        finished[f"{column}_dt"] = pd.to_datetime(
+            finished[column], format="ISO8601", errors="coerce"
+        )
+    finished = finished.sort_values(
+        ["created_at_dt", "job_id"], ascending=False, na_position="last"
+    )
 
     name_filter = st.text_input("Filter by name")
     if name_filter:
         finished = finished[
-            finished["customer_name"].str.contains(name_filter, case=False)
+            finished["customer_name"].str.contains(
+                name_filter, case=False, regex=False
+            )
         ]
 
     st.subheader(f"Jobs ({len(finished)})")
 
-    for _, row in finished.iterrows():
+    # The key includes the filter, so a new search starts on page 1.
+    page_rows = paginate(finished, key=f"finished_page_{name_filter}")
+
+    for _, row in page_rows.iterrows():
         job_id = int(row["job_id"])
 
         # Turnaround time
@@ -37,13 +54,16 @@ def page_finished_paid(jobs_df: pd.DataFrame) -> pd.DataFrame:
         else:
             turnaround = ""
 
+        completed = row["completed_at"]
+        completed = "—" if pd.isna(completed) or completed == "" else completed
+
         st.markdown(
             f"""
             <div style="padding:10px 0; border-bottom:1px solid #ddd;">
                 <strong>Job #{job_id} – {esc(row['customer_name'])}</strong><br>
                 {esc(row['string_type'])} @ {row['tension_lbs']} lbs<br>
                 Created: {esc(row['created_at'])}<br>
-                Completed: {esc(row['completed_at'])}
+                Completed: {esc(completed)}
                 {"&nbsp;&nbsp;·&nbsp;&nbsp;<em>" + turnaround + "</em>" if turnaround else ""}
             </div>
             """,
@@ -62,9 +82,8 @@ def page_finished_paid(jobs_df: pd.DataFrame) -> pd.DataFrame:
 
             with col1:
                 if st.button("Save", key=f"save_fin_{job_id}"):
-                    jobs_df.loc[jobs_df["job_id"] == job_id, "status"] = status
-                    save_jobs(jobs_df)
-                    st.success("Updated.")
+                    set_job_status(job_id, status)
+                    flash(f"Job #{job_id} updated.")
                     st.rerun()
 
             with col2:
@@ -76,14 +95,11 @@ def page_finished_paid(jobs_df: pd.DataFrame) -> pd.DataFrame:
                 st.warning("Permanently delete this job — are you sure?")
                 yes, no = st.columns(2)
                 with yes:
-                    if st.button("Yes, delete it", key=f"del_yes_{job_id}", use_container_width=True):
-                        jobs_df = jobs_df[jobs_df["job_id"] != job_id]
-                        save_jobs(jobs_df)
+                    if st.button("Yes, delete it", key=f"del_yes_{job_id}", width="stretch"):
+                        delete_job(job_id)
                         st.session_state.pop(f"delete_confirm_{job_id}", None)
                         st.rerun()
                 with no:
-                    if st.button("No, keep it", key=f"del_no_{job_id}", use_container_width=True):
+                    if st.button("No, keep it", key=f"del_no_{job_id}", width="stretch"):
                         st.session_state.pop(f"delete_confirm_{job_id}", None)
                         st.rerun()
-
-    return jobs_df

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
-
 import pandas as pd
 import streamlit as st
 
@@ -10,34 +8,17 @@ from pages_.common import (
     STATUS_COMPLETED_PAID,
     STATUS_COMPLETED_UNPAID,
     STATUS_IN_PROGRESS,
+    MAX_TENSION_LBS,
+    MIN_TENSION_LBS,
     esc,
-    save_jobs,
+    safe_index,
+    set_job_status,
+    update_job_specs,
 )
+from pages_.ui import flash
 
 
-def _set_status(
-    jobs_df: pd.DataFrame,
-    job_id: int,
-    status: str,
-    string_choice: str,
-    tension: int,
-) -> pd.DataFrame:
-    """Update string, tension, and status for a job, and stamp completed_at."""
-    jobs_df.loc[
-        jobs_df["job_id"] == job_id,
-        ["string_type", "tension_lbs", "status"],
-    ] = [string_choice, tension, status]
-
-    if status.startswith("Completed"):
-        jobs_df.loc[jobs_df["job_id"] == job_id, "completed_at"] = (
-            datetime.now().isoformat()
-        )
-
-    save_jobs(jobs_df)
-    return jobs_df
-
-
-def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFrame:
+def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> None:
     st.title("Dashboard")
     col_a, col_b = st.columns(2, gap="large")
 
@@ -58,13 +39,13 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                     string_choice = st.selectbox(
                         "String",
                         string_options,
-                        index=string_options.index(row["string_type"])
-                        if row["string_type"] in string_options else 0,
+                        index=safe_index(string_options, row["string_type"]),
                         key=f"string_{job_id}",
                     )
 
                     tension = st.slider(
-                        "Tension (lbs)", 18, 34, int(row["tension_lbs"]), 1,
+                        "Tension (lbs)", MIN_TENSION_LBS, MAX_TENSION_LBS,
+                        int(row["tension_lbs"]), 1,
                         key=f"tension_{job_id}",
                     )
 
@@ -72,14 +53,10 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                     if st.button(
                         "💾 Save changes",
                         key=f"save_{job_id}",
-                        use_container_width=True,
+                        width="stretch",
                     ):
-                        jobs_df.loc[
-                            jobs_df["job_id"] == job_id,
-                            ["string_type", "tension_lbs"],
-                        ] = [string_choice, tension]
-                        save_jobs(jobs_df)
-                        st.success("Changes saved.")
+                        update_job_specs(job_id, string_choice, tension)
+                        flash("Changes saved.")
                         st.rerun()
 
                     st.caption("Update status")
@@ -89,10 +66,10 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                         if st.button(
                             "✅ Complete",
                             key=f"complete_{job_id}",
-                            use_container_width=True,
+                            width="stretch",
                         ):
-                            jobs_df = _set_status(
-                                jobs_df, job_id, STATUS_COMPLETED_UNPAID,
+                            set_job_status(
+                                job_id, STATUS_COMPLETED_UNPAID,
                                 string_choice, tension,
                             )
                             st.rerun()
@@ -101,10 +78,10 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                         if st.button(
                             "💰 Mark Paid",
                             key=f"paid_inprog_{job_id}",
-                            use_container_width=True,
+                            width="stretch",
                         ):
-                            jobs_df = _set_status(
-                                jobs_df, job_id, STATUS_COMPLETED_PAID,
+                            set_job_status(
+                                job_id, STATUS_COMPLETED_PAID,
                                 string_choice, tension,
                             )
                             st.rerun()
@@ -113,7 +90,7 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                         if st.button(
                             "🚫 Cancel",
                             key=f"cancel_{job_id}",
-                            use_container_width=True,
+                            width="stretch",
                         ):
                             st.session_state[f"cancel_confirm_{job_id}"] = True
                             st.rerun()
@@ -127,10 +104,10 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                             if st.button(
                                 "Yes, cancel it",
                                 key=f"cancel_yes_{job_id}",
-                                use_container_width=True,
+                                width="stretch",
                             ):
-                                jobs_df = _set_status(
-                                    jobs_df, job_id, STATUS_CANCELLED,
+                                set_job_status(
+                                    job_id, STATUS_CANCELLED,
                                     string_choice, tension,
                                 )
                                 st.session_state.pop(f"cancel_confirm_{job_id}", None)
@@ -139,7 +116,7 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
                             if st.button(
                                 "No, keep it",
                                 key=f"cancel_no_{job_id}",
-                                use_container_width=True,
+                                width="stretch",
                             ):
                                 st.session_state.pop(f"cancel_confirm_{job_id}", None)
                                 st.rerun()
@@ -175,10 +152,5 @@ def page_dashboard(jobs_df: pd.DataFrame, strings_df: pd.DataFrame) -> pd.DataFr
 
                 with right:
                     if st.button("💰 Mark Paid", key=f"paid_{job_id}"):
-                        jobs_df.loc[
-                            jobs_df["job_id"] == job_id, "status"
-                        ] = STATUS_COMPLETED_PAID
-                        save_jobs(jobs_df)
+                        set_job_status(job_id, STATUS_COMPLETED_PAID)
                         st.rerun()
-
-    return jobs_df

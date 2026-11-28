@@ -2,31 +2,43 @@ from __future__ import annotations
 
 import os
 import zipfile
-from typing import Tuple
+import zlib
 
 import pandas as pd
 import streamlit as st
 
 from pages_.common import (
-    ALLOWED_BACKUP_FILES,
-    STATUS_COMPLETED_PAID,
-    get_next_job_id,
-    save_customers,
-    save_jobs,
-    save_strings,
+    MAX_TENSION_LBS,
+    MIN_TENSION_LBS,
+    import_jobs,
+    parse_import_rows,
+    restore_backup,
 )
 from pages_.db import DB_PATH
+from pages_.ui import flash
+
+# Increasing these gives Streamlit fresh (empty) upload widgets.
+IMPORT_VERSION_KEY = "import_version"
+RESTORE_VERSION_KEY = "restore_version"
 
 
-def page_import_old_jobs(
-    jobs_df: pd.DataFrame,
-    customers_df: pd.DataFrame,
-    strings_df: pd.DataFrame,
-) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-
+def page_import_old_jobs(jobs_df: pd.DataFrame) -> None:
     st.title("Import / Backup Tools")
+    _import_section()
+    st.markdown("---")
+    st.subheader("Backup / Restore")
+    _backup_section(db_is_empty=jobs_df.empty)
+    _restore_section()
+
+
+def _import_section() -> None:
+    version = st.session_state.setdefault(IMPORT_VERSION_KEY, 0)
 
     st.write("Upload a CSV with columns: Customer_Name, String_Type, Tension.")
+    st.write(
+        f"Tension must be a whole number from {MIN_TENSION_LBS} to "
+        f"{MAX_TENSION_LBS} lbs."
+    )
     st.write("Imported jobs are marked **Completed – Paid** with date **2024‑01‑01**.")
 
     import_mode = st.radio(
@@ -50,96 +62,60 @@ def page_import_old_jobs(
             "backup ZIP first (further down this page)."
         )
         confirm_replace = st.checkbox(
-            "I understand this will erase all existing data."
+            "I understand this will erase all existing data.",
+            key=f"confirm_replace_{version}",
         )
 
-    uploaded = st.file_uploader("Upload CSV", type=["csv"])
+    uploaded = st.file_uploader(
+        "Upload CSV", type=["csv"], key=f"import_csv_{version}"
+    )
+    if uploaded is None:
+        return
 
-    if uploaded is not None:
-        try:
-            df_old = pd.read_csv(uploaded)
-        except Exception as exc:
-            st.error(f"Could not read CSV: {exc}")
-            return jobs_df, customers_df, strings_df
+    try:
+        # Read everything as text so each value can be validated as written.
+        df_old = pd.read_csv(uploaded, dtype=str, keep_default_na=False)
+    except Exception as exc:
+        st.error(f"Could not read CSV: {exc}")
+        return
 
-        required_cols = {"Customer_Name", "String_Type", "Tension"}
-        if not required_cols.issubset(df_old.columns):
-            st.error("CSV must contain: Customer_Name, String_Type, Tension")
-            return jobs_df, customers_df, strings_df
+    required_cols = {"Customer_Name", "String_Type", "Tension"}
+    if not required_cols.issubset(df_old.columns):
+        st.error("CSV must contain: Customer_Name, String_Type, Tension")
+        return
 
-        import_disabled = is_replace_mode and not confirm_replace
-        button_label = "Replace All Data" if is_replace_mode else "Import Jobs"
+    import_disabled = is_replace_mode and not confirm_replace
+    button_label = "Replace All Data" if is_replace_mode else "Import Jobs"
 
-        if st.button(button_label, disabled=import_disabled):
-            if is_replace_mode:
-                jobs_df = jobs_df.iloc[0:0].copy()
-                customers_df = customers_df.iloc[0:0].copy()
-                strings_df = strings_df.iloc[0:0].copy()
+    if not st.button(button_label, disabled=import_disabled):
+        return
 
-            created_date = "2024-01-01T00:00:00"
+    rows, skipped = parse_import_rows(df_old)
+    skipped_message = (
+        "Skipped rows with missing/invalid data "
+        f"(CSV line numbers): {', '.join(map(str, skipped))}"
+    )
 
-            new_jobs = []
-            skipped_rows = []
+    if not rows:
+        # Never wipe existing data for a file with nothing usable in it.
+        st.error("No valid rows found, so nothing was changed.")
+        if skipped:
+            st.warning(skipped_message)
+        return
 
-            for i, row in df_old.iterrows():
-                customer = str(row["Customer_Name"]).strip()
-                string_type = str(row["String_Type"]).strip()
+    import_jobs(rows, replace=is_replace_mode)
 
-                try:
-                    tension = int(row["Tension"])
-                except (ValueError, TypeError):
-                    skipped_rows.append(i + 2)  # +2: header row + 1-indexing
-                    continue
+    verb = "Replaced data with" if is_replace_mode else "Imported"
+    flash(f"{verb} {len(rows)} jobs successfully.")
+    if skipped:
+        flash(skipped_message, "warning")
 
-                if not customer or not string_type:
-                    skipped_rows.append(i + 2)
-                    continue
+    # Clearing the upload also prevents importing the same file twice.
+    st.session_state[IMPORT_VERSION_KEY] = version + 1
+    st.rerun()
 
-                if customer not in customers_df["customer_name"].values:
-                    customers_df.loc[len(customers_df)] = [customer]
 
-                if string_type not in strings_df["string_type"].values:
-                    strings_df.loc[len(strings_df)] = [string_type]
-
-                job_id = get_next_job_id(jobs_df)
-
-                new_job = {
-                    "job_id": job_id,
-                    "customer_name": customer,
-                    "string_type": string_type,
-                    "tension_lbs": tension,
-                    "status": STATUS_COMPLETED_PAID,
-                    "created_at": created_date,
-                    "completed_at": created_date,
-                }
-
-                jobs_df = pd.concat(
-                    [jobs_df, pd.DataFrame([new_job])],
-                    ignore_index=True
-                )
-                new_jobs.append(job_id)
-
-            save_jobs(jobs_df)
-            save_customers(customers_df)
-            save_strings(strings_df)
-
-            if new_jobs:
-                verb = "Replaced data with" if is_replace_mode else "Imported"
-                st.success(f"{verb} {len(new_jobs)} jobs successfully.")
-            if skipped_rows:
-                st.warning(
-                    "Skipped rows with missing/invalid data "
-                    f"(CSV line numbers): {', '.join(map(str, skipped_rows))}"
-                )
-
-            if is_replace_mode:
-                st.rerun()
-
-    st.markdown("---")
-    st.subheader("Backup / Restore")
-
-    # ---------------- BACKUP ----------------
-    db_is_empty = jobs_df.empty
+def _backup_section(db_is_empty: bool) -> None:
     if db_is_empty:
         st.warning("Nothing to back up — no jobs in the database yet.")
 
@@ -157,38 +133,34 @@ def page_import_old_jobs(
                 mime="application/zip",
             )
 
-    # ---------------- RESTORE ----------------
-    uploaded_zip = st.file_uploader("Restore from ZIP", type=["zip"])
 
-    if uploaded_zip is not None:
-        try:
-            with zipfile.ZipFile(uploaded_zip, "r") as z:
-                names = z.namelist()
+def _restore_section() -> None:
+    version = st.session_state.setdefault(RESTORE_VERSION_KEY, 0)
 
-                # Reject anything that isn't exactly one of our known files.
-                # This blocks zip-slip / path traversal and unexpected
-                # payloads from a malicious or corrupted backup file.
-                unexpected = [n for n in names if n not in ALLOWED_BACKUP_FILES]
-                if unexpected:
-                    st.error(
-                        "Restore aborted — backup contains unexpected "
-                        f"entries: {', '.join(unexpected)}"
-                    )
-                    return jobs_df, customers_df, strings_df
+    uploaded_zip = st.file_uploader(
+        "Restore from ZIP", type=["zip"], key=f"restore_zip_{version}"
+    )
+    if uploaded_zip is None:
+        return
 
-                if not names:
-                    st.error("Restore aborted — backup ZIP is empty.")
-                    return jobs_df, customers_df, strings_df
+    st.warning("⚠️ Restoring replaces all current data with the backup.")
+    confirmed = st.checkbox(
+        "I understand this will replace all current data.",
+        key=f"confirm_restore_{version}",
+    )
 
-                app_dir = os.path.dirname(DB_PATH)
-                for name in names:
-                    z.extract(name, path=app_dir)
+    if not st.button(
+        "Restore Backup", disabled=not confirmed, key=f"restore_{version}"
+    ):
+        return
 
-        except zipfile.BadZipFile:
-            st.error("Restore aborted — not a valid ZIP file.")
-            return jobs_df, customers_df, strings_df
-
-        st.success("Backup restored successfully. Reloading...")
+    try:
+        restore_backup(uploaded_zip)
+    except zipfile.BadZipFile:
+        st.error("Restore aborted — not a valid ZIP file.")
+    except (ValueError, OSError, RuntimeError, zlib.error) as exc:
+        st.error(f"Restore aborted — {exc}")
+    else:
+        flash("Backup restored successfully.")
+        st.session_state[RESTORE_VERSION_KEY] = version + 1
         st.rerun()
-
-    return jobs_df, customers_df, strings_df
